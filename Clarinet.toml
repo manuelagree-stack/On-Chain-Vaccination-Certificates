@@ -9,6 +9,10 @@ requirements = []
 path = 'contracts/On-Chain-Vaccination-Certificates.clar'
 clarity_version = 3
 epoch = 3.1
+[contracts.certificate-revocation]
+path = 'contracts/certificate-revocation.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
