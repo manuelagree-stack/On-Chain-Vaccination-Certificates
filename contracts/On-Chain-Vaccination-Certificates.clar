@@ -178,3 +178,77 @@
     )
 )
 
+(define-map revoked-certificates uint {
+    revoked: bool,
+    revoked-by: principal,
+    revoked-at: uint,
+    revocation-reason: (string-ascii 200)
+})
+
+(define-constant ERR_ALREADY_REVOKED (err u107))
+(define-constant ERR_CANNOT_REVOKE (err u108))
+
+(define-public (revoke-certificate 
+    (certificate-id uint) 
+    (reason (string-ascii 200)))
+    (let (
+        (cert-data (unwrap! (map-get? certificate-data certificate-id) ERR_CERTIFICATE_NOT_FOUND))
+        (cert-issuer (get issuer cert-data))
+        (current-block stacks-block-height)
+        (revocation-data (map-get? revoked-certificates certificate-id))
+        (already-revoked (match revocation-data rev-info (get revoked rev-info) false))
+    )
+        (asserts! (not already-revoked) ERR_ALREADY_REVOKED)
+        (asserts! (or 
+            (is-eq tx-sender (var-get contract-owner))
+            (is-eq tx-sender cert-issuer))
+            ERR_CANNOT_REVOKE)
+        
+        (ok (map-set revoked-certificates certificate-id {
+            revoked: true,
+            revoked-by: tx-sender,
+            revoked-at: current-block,
+            revocation-reason: reason
+        }))
+    )
+)
+
+(define-public (restore-certificate (certificate-id uint))
+    (begin
+        (asserts! (is-eq tx-sender (var-get contract-owner)) ERR_NOT_AUTHORIZED)
+        (asserts! (is-some (map-get? certificate-data certificate-id)) ERR_CERTIFICATE_NOT_FOUND)
+        (ok (map-delete revoked-certificates certificate-id))
+    )
+)
+
+(define-read-only (is-certificate-revoked (certificate-id uint))
+    (match (map-get? revoked-certificates certificate-id)
+        rev-info (get revoked rev-info)
+        false)
+)
+
+(define-read-only (get-revocation-info (certificate-id uint))
+    (map-get? revoked-certificates certificate-id)
+)
+
+(define-read-only (verify-certificate-with-revocation (certificate-id uint))
+    (match (map-get? certificate-data certificate-id)
+        certificate-info (let (
+            (current-block burn-block-height)
+            (exp-date (get expiration-date certificate-info))
+            (is-revoked (is-certificate-revoked certificate-id))
+        )
+            (ok {
+                valid: (and 
+                    (not is-revoked)
+                    (match exp-date
+                        expiry (<= current-block expiry)
+                        true)),
+                certificate: certificate-info,
+                revoked: is-revoked,
+                revocation-info: (get-revocation-info certificate-id)
+            })
+        )
+        (err ERR_CERTIFICATE_NOT_FOUND)
+    )
+)
