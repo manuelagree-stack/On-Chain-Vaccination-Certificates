@@ -252,3 +252,51 @@
         (err ERR_CERTIFICATE_NOT_FOUND)
     )
 )
+
+(define-constant ERR_INVALID_ANCHOR (err u109))
+
+(define-map external-anchors uint {
+  hash: (optional (buff 32)),
+  uri: (optional (string-ascii 256))
+})
+
+(define-public (upsert-external-anchor 
+  (certificate-id uint)
+  (hash-opt (optional (buff 32)))
+  (uri-opt (optional (string-ascii 256))))
+  (let (
+    (cert (unwrap! (map-get? certificate-data certificate-id) ERR_CERTIFICATE_NOT_FOUND))
+    (is-party (or 
+      (is-eq tx-sender (get issuer cert))
+      (is-eq tx-sender (get recipient cert))
+      (is-eq tx-sender (var-get contract-owner))))
+    (prev (default-to {hash: none, uri: none} (map-get? external-anchors certificate-id)))
+    (new-hash (match hash-opt h (some h) (get hash prev)))
+    (new-uri (match uri-opt u (some u) (get uri prev))))
+    (asserts! is-party ERR_NOT_AUTHORIZED)
+    (asserts! (or (is-some hash-opt) (is-some uri-opt)) ERR_INVALID_ANCHOR)
+    (ok (map-set external-anchors certificate-id {hash: new-hash, uri: new-uri}))))
+
+(define-read-only (get-external-anchor (certificate-id uint))
+  (map-get? external-anchors certificate-id))
+
+(define-read-only (verify-external-anchor 
+  (certificate-id uint)
+  (payload-hash (buff 32)))
+  (match (map-get? external-anchors certificate-id)
+    anchor (match (get hash anchor)
+      stored-hash (ok (is-eq stored-hash payload-hash))
+      (ok false))
+    (ok false)))
+
+(define-read-only (get-full-certificate-info (certificate-id uint))
+  (let (
+    (cert-data (map-get? certificate-data certificate-id))
+    (anchor-data (map-get? external-anchors certificate-id))
+    (owner (nft-get-owner? vaccination-certificate certificate-id))
+    (revocation (get-revocation-info certificate-id)))
+    (ok {
+      certificate: cert-data,
+      owner: owner,
+      anchor: anchor-data,
+      revocation: revocation})))
